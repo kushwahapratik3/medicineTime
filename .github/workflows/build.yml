@@ -5,7 +5,7 @@ on:
     branches: [ main ]
     paths:
       - 'MedicineTime (2).zip'
-      - '.github/workflows/build-apk.yml'
+      - '.github/workflows/build.yml'
   workflow_dispatch:
     inputs:
       zip_path:
@@ -27,44 +27,52 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Unpack ZIP and locate Gradle root
+      - name: Set up Gradle CLI (fallback for missing gradlew)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Unpack ZIP and locate Android project root
         id: locate
         run: |
           ZIP_FILE="${{ inputs.zip_path || 'MedicineTime (2).zip' }}"
-          echo "Unpacking: $ZIP_FILE"
-          test -f "$ZIP_FILE" || { echo "ERROR: '$ZIP_FILE' not found in repo root."; ls -la; exit 1; }
+          test -f "$ZIP_FILE" || { echo "ERROR: '$ZIP_FILE' not found."; exit 1; }
 
           rm -rf project_src
           mkdir -p project_src
           unzip -q "$ZIP_FILE" -d project_src
 
-          GRADLEW_PATH=$(find project_src -name "gradlew" -type f | head -n 1)
-          if [ -z "$GRADLEW_PATH" ]; then
-            echo "ERROR: No gradlew found inside '$ZIP_FILE'."
+          SETTINGS_PATH=$(find project_src \( -name "settings.gradle" -o -name "settings.gradle.kts" \) -type f | head -n 1)
+          if [ -z "$SETTINGS_PATH" ]; then
+            echo "ERROR: No settings.gradle found inside '$ZIP_FILE'."
             find project_src -maxdepth 3
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$GRADLEW_PATH")
-          echo "Found Gradle root at: $PROJECT_DIR"
+          PROJECT_DIR=$(dirname "$SETTINGS_PATH")
+          echo "Found project root: $PROJECT_DIR"
           echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
 
       - name: Build Debug APK
         working-directory: ${{ steps.locate.outputs.project_dir }}
         run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          if [ -f "./gradlew" ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug --no-daemon --stacktrace
+          else
+            echo "gradlew missing; generating wrapper from gradle/wrapper properties if present..."
+            gradle wrapper --no-daemon || true
+            if [ -f "./gradlew" ]; then
+              chmod +x gradlew
+              ./gradlew assembleDebug --no-daemon --stacktrace
+            else
+              gradle assembleDebug --no-daemon --stacktrace
+            fi
+          fi
 
       - name: Verify APK exists and check size
         id: apk
         run: |
           APK_PATH=$(find "${{ steps.locate.outputs.project_dir }}" -path "*/build/outputs/apk/debug/*.apk" -type f | head -n 1)
-          if [ -z "$APK_PATH" ]; then
-            echo "ERROR: No debug APK found after Gradle build."
-            exit 1
-          fi
-
-          echo "Built APK: $APK_PATH"
+          test -n "$APK_PATH" || { echo "ERROR: No debug APK found."; exit 1; }
           ls -lh "$APK_PATH"
           echo "apk_path=$APK_PATH" >> "$GITHUB_OUTPUT"
 
