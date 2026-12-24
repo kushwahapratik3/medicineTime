@@ -1,41 +1,76 @@
-name: Build APK from ZIP
+name: Build APK from MedicineTime ZIP
 
 on:
-  workflow_dispatch:
   push:
     branches: [ main ]
+    paths:
+      - 'MedicineTime (2).zip'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
+    inputs:
+      zip_path:
+        description: 'Path to project zip inside repo'
+        required: true
+        default: 'MedicineTime (2).zip'
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '17'
 
-      - name: Extract ZIP
+      - name: Unpack ZIP and locate Gradle root
+        id: locate
         run: |
-          mkdir -p src_tmp
-          unzip -q "MedicineTime (2).zip" -d src_tmp
-          find src_tmp -maxdepth 4
+          ZIP_FILE="${{ inputs.zip_path || 'MedicineTime (2).zip' }}"
+          echo "Unpacking: $ZIP_FILE"
+          test -f "$ZIP_FILE" || { echo "ERROR: '$ZIP_FILE' not found in repo root."; ls -la; exit 1; }
 
-      - name: Find project root & build APK
-        run: |
-          PROJ_DIR=$(find src_tmp -name "build.gradle" -o -name "build.gradle.kts" | grep -v "/app/" | head -n 1 | xargs dirname)
-          echo "PROJ_DIR=$PROJ_DIR"
-          cd "$PROJ_DIR"
-          if [ -f "./gradlew" ]; then
-            chmod +x gradlew
-            ./gradlew assembleDebug --no-daemon
-          else
-            gradle wrapper --gradle-version 8.7 --distribution-type bin || true
-            gradle assembleDebug --no-daemon
+          rm -rf project_src
+          mkdir -p project_src
+          unzip -q "$ZIP_FILE" -d project_src
+
+          GRADLEW_PATH=$(find project_src -name "gradlew" -type f | head -n 1)
+          if [ -z "$GRADLEW_PATH" ]; then
+            echo "ERROR: No gradlew found inside '$ZIP_FILE'."
+            find project_src -maxdepth 3
+            exit 1
           fi
 
-      - uses: actions/upload-artifact@v4
+          PROJECT_DIR=$(dirname "$GRADLEW_PATH")
+          echo "Found Gradle root at: $PROJECT_DIR"
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Build Debug APK
+        working-directory: ${{ steps.locate.outputs.project_dir }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Verify APK exists and check size
+        id: apk
+        run: |
+          APK_PATH=$(find "${{ steps.locate.outputs.project_dir }}" -path "*/build/outputs/apk/debug/*.apk" -type f | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "ERROR: No debug APK found after Gradle build."
+            exit 1
+          fi
+
+          echo "Built APK: $APK_PATH"
+          ls -lh "$APK_PATH"
+          echo "apk_path=$APK_PATH" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
         with:
-          name: medicine-time-apk
-          path: src_tmp/**/app/build/outputs/apk/debug/*.apk
+          name: medicine-time-debug-apk
+          path: ${{ steps.apk.outputs.apk_path }}
+          if-no-files-found: error
