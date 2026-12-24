@@ -19,7 +19,7 @@ jobs:
       - name: Extract ZIP
         run: |
           mkdir -p src_tmp
-          unzip -q "MedicineTime (1).zip" -d src_tmp
+          unzip -q "MedicineTime (2).zip" -d src_tmp
           find src_tmp -maxdepth 4
 
       - name: Find project root & build APK
