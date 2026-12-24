@@ -1,21 +1,41 @@
-name: Build APK
-on: [push, workflow_dispatch]
+name: Build APK from ZIP
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
-      - run: unzip MedicineTime.zip
-      - run: gradle assembleDebug
-        working-directory: MedicineTime
+          java-version: "17"
+
+      - name: Extract ZIP
+        run: |
+          mkdir -p src_tmp
+          unzip -q "MedicineTime (1).zip" -d src_tmp
+          find src_tmp -maxdepth 4
+
+      - name: Find project root & build APK
+        run: |
+          PROJ_DIR=$(find src_tmp -name "build.gradle" -o -name "build.gradle.kts" | grep -v "/app/" | head -n 1 | xargs dirname)
+          echo "PROJ_DIR=$PROJ_DIR"
+          cd "$PROJ_DIR"
+          if [ -f "./gradlew" ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug --no-daemon
+          else
+            gradle wrapper --gradle-version 8.7 --distribution-type bin || true
+            gradle assembleDebug --no-daemon
+          fi
+
       - uses: actions/upload-artifact@v4
         with:
-          name: MedicineTime-apk
-          path: MedicineTime/app/build/outputs/apk/debug/app-debug.apk
+          name: medicine-time-apk
+          path: src_tmp/**/app/build/outputs/apk/debug/*.apk
